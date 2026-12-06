@@ -1,247 +1,72 @@
 # data-pipeline-airflow
 
-Production Airflow pipeline that loads raw player event data into Snowflake, transforms it via dbt, and keeps the reporting layer current for Power BI dashboards.
+Production Airflow 2.x pipeline — raw player events to Snowflake staging to dbt transformation to Power BI refresh.
 
-**Domain**: Sports betting / casino analytics  
-**Stack**: Airflow 2.8 · Snowflake · dbt-snowflake · Slack · Docker  
-**Data**: Daily player transactions, GGR metrics, A/B test results
+The DAG structure here mirrors the daily analytics pipeline at Entain: source freshness check, staging load, dbt run, quality validation, dashboard refresh, Slack summary. The pipeline runs at 06:00 UTC so analysis-ready data is in dashboards before the business day starts in the UK.
 
 ---
 
 ## Architecture
 
 ```
-                        ┌─────────────────────────────────────────────┐
-                        │               Apache Airflow                │
-                        │                                             │
-  Raw Events            │  ┌──────────────┐   ┌────────────────────┐ │
-  (Snowflake            │  │  Freshness   │   │  Quality Checks    │ │
-   RAW layer)  ────────▶│  │  Check       │──▶│  (row count,       │ │
-                        │  └──────────────┘   │   nulls, ranges)   │ │
-                        │                     └────────┬───────────┘ │
-                        │                              │             │
-                        │                     ┌────────▼───────────┐ │
-                        │                     │  Extract to        │ │
-                        │                     │  Staging Layer     │ │
-                        │                     └────────┬───────────┘ │
-                        │                              │             │
-                        │               ┌──────────────▼──────────┐  │
-                        │               │      dbt Run            │  │
-                        │               │  staging.* → marts.*    │  │
-                        │               └──────────────┬──────────┘  │
-                        │                              │             │
-                        │               ┌──────────────▼──────────┐  │
-                        │               │   GGR Calculator        │  │
-                        │               │   (Python + Snowflake)  │  │
-                        │               └──────────────┬──────────┘  │
-                        └─────────────────────────────-┼─────────────┘
-                                                        │
-                        ┌───────────────────────────────▼─────────────┐
-                        │              Snowflake                      │
-                        │  RAW → STAGING → MARTS → ANALYTICS          │
-                        └───────────────────────────────┬─────────────┘
-                                                        │
-                        ┌───────────────────────────────▼─────────────┐
-                        │              Power BI                       │
-                        │  Daily GGR · Player Metrics · A/B Results   │
-                        └─────────────────────────────────────────────┘
-                                                        │
-                                                        ▼
-                                                    Slack Alerts
-                                            (failures + daily summary)
+Snowflake raw layer (events land here overnight)
+         ↓
+check_source_data_freshness    ← fails fast if yesterday's data hasn't landed
+         ↓
+extract_player_transactions    ← INSERT INTO staging from raw, partitioned by date
+         ↓
+run_dbt_staging                ← dbt run --select staging.*
+         ↓
+run_dbt_marts                  ← dbt run --select marts.*
+         ↓
+run_dbt_tests                  ← dbt test (fails pipeline if data quality breaks)
+         ↓
+calculate_daily_ggr            ← DELETE + INSERT for idempotency, XCom for metrics
+         ↓
+trigger_dashboard_refresh      ← Power BI REST API
+         ↓
+send_slack_summary             ← row counts, GGR, any anomalies
 ```
 
 ---
 
-## DAGs
+## Two DAGs
 
-### `player_analytics_pipeline` — daily at 06:00 UTC
+**`player_analytics_pipeline`** — daily at 06:00 UTC. The main pipeline. Everything that needs to be ready before the business day.
 
-The main pipeline. Runs after raw transaction data lands overnight.
-
-| Task | Type | Purpose |
-|------|------|---------|
-| `check_source_data_freshness` | SnowflakeOperator | Assert max(transaction_date) = yesterday |
-| `extract_player_transactions` | SnowflakeOperator | INSERT INTO staging from raw layer |
-| `run_dbt_staging` | BashOperator | `dbt run --select staging.*` |
-| `run_dbt_marts` | BashOperator | `dbt run --select marts.*` |
-| `run_dbt_tests` | BashOperator | `dbt test` |
-| `calculate_daily_ggr` | PythonOperator | GGR by brand/product/country → analytics table |
-| `send_success_summary` | PythonOperator | Slack summary with key metrics |
-
-Failure at any task triggers `dag_failure_alert` via `on_failure_callback`.
-
-### `ab_test_results_pipeline` — hourly
-
-Tracks live A/B experiments.
-
-| Task | Purpose |
-|------|---------|
-| `extract_test_exposures` | Pull exposure + conversion events for active tests |
-| `calculate_significance` | Z-test / t-test per variant pair |
-| `update_results_table` | MERGE results into `analytics.ab_test_results` |
-| `alert_if_significant` | Slack alert when p < 0.05 and min sample reached |
+**`ab_test_results_pipeline`** — hourly. Extracts test exposure and conversion data, calculates significance, updates the results table, alerts if any test crosses the 95% P(B>A) threshold. This was the DAG that made it possible to monitor 587 campaigns without manual checking.
 
 ---
 
-## Local Setup
+## Idempotency
 
-### Prerequisites
+Every write operation is designed to be re-runnable without producing duplicates:
 
-- Docker Desktop ≥ 4.x
-- 4 GB RAM allocated to Docker
-- `make` (optional but recommended)
+- Staging: `INSERT OVERWRITE` keyed on execution date
+- GGR calculations: `DELETE WHERE date = {execution_date}` then `INSERT`
+- A/B test results: `MERGE` on (date, experiment_id, variant)
 
-### 1. Clone and configure
+Airflow backfills are common. If a pipeline fails and re-runs for the same date, the output should be the same as if it had run once.
+
+---
+
+## Custom operators
+
+**`SnowflakeDataQualityOperator`** — runs configurable checks against Snowflake: row count within expected range, null rate below threshold, freshness (max date = yesterday), value range. Fails the task with structured output if any check fails. Used after every staging load.
+
+**`SnowflakeExtendedHook`** — extends the standard Snowflake hook with `get_dataframe()`, `execute_many()`, and tenacity-based exponential backoff on transient connection errors.
+
+---
+
+## Running locally
 
 ```bash
-git clone https://github.com/dheerajdevatha/data-pipeline-airflow
-cd data-pipeline-airflow
-cp .env.example .env
-# Edit .env — fill in your Snowflake account, user, password, Slack webhook
-```
-
-### 2. Start Airflow
-
-```bash
-# First run: initialise the DB and create the admin user
-docker compose up airflow-init
-
-# Start all services
-docker compose up -d
-
-# Check everything is healthy
-docker compose ps
-```
-
-Airflow UI: http://localhost:8080  
-Default login: `airflow` / `airflow` (change in .env for any shared environment)
-
-### 3. Configure Connections
-
-In the Airflow UI → Admin → Connections, add:
-
-**snowflake_default**
-- Conn Type: Snowflake
-- Account: `<your_account>`
-- Login: `<your_user>`
-- Password: `<your_password>`
-- Schema: `STAGING`
-- Extra: `{"warehouse": "COMPUTE_WH", "database": "ANALYTICS", "role": "ANALYST_ROLE"}`
-
-**slack_default**
-- Conn Type: HTTP
-- Host: `https://hooks.slack.com`
-- Password: `/services/YOUR/WEBHOOK/PATH`
-
-Alternatively, inject via environment variables:
-```
-AIRFLOW_CONN_SNOWFLAKE_DEFAULT=snowflake://user:pass@account/ANALYTICS/STAGING?warehouse=COMPUTE_WH&role=ANALYST_ROLE
-AIRFLOW_CONN_SLACK_DEFAULT=http://:webhook_path@hooks.slack.com
-```
-
-### 4. Install Python dependencies
-
-If running locally (not via Docker):
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 5. Run tests
-
-```bash
-pytest tests/ -v
+cp .env.example .env  # fill in your credentials
+docker-compose up -d
+# Airflow UI at http://localhost:8080 (admin/admin)
 ```
 
 ---
 
-## Idempotency and Backfill
-
-Both DAGs are designed to be idempotent:
-
-- All Snowflake writes use `INSERT OVERWRITE` or `MERGE` patterns keyed on `execution_date`
-- dbt models use `unique_key` incremental strategy — re-running the same date is safe
-- The GGR calculator deletes the target partition before inserting
-
-**To backfill a date range:**
-
-```bash
-# Backfill player_analytics_pipeline for January 2025
-airflow dags backfill \
-  --start-date 2025-01-01 \
-  --end-date 2025-01-31 \
-  player_analytics_pipeline
-```
-
-Backfills run sequentially by default (`depends_on_past=False` means tasks within a run are independent, but the scheduler still respects run ordering for backfills).
-
----
-
-## Project Structure
-
-```
-data-pipeline-airflow/
-├── dags/
-│   ├── player_analytics_pipeline.py   # Main daily pipeline
-│   └── ab_test_results_pipeline.py    # A/B test hourly pipeline
-├── plugins/
-│   ├── operators/
-│   │   └── snowflake_quality_operator.py  # Custom data quality operator
-│   └── hooks/
-│       └── snowflake_extended_hook.py     # Extended Snowflake hook
-├── src/
-│   ├── transformations/
-│   │   └── ggr_calculator.py              # GGR calculation logic
-│   └── utils/
-│       └── alerting.py                    # Slack alert helpers
-├── tests/
-│   └── test_dags.py                       # DAG integrity tests
-├── logs/                                  # Airflow task logs (gitignored)
-├── outputs/                               # Pipeline outputs (gitignored)
-├── docker-compose.yml
-├── requirements.txt
-├── .env.example
-└── README.md
-```
-
----
-
-## Environment Variables
-
-See `.env.example` for the full list. Key variables:
-
-| Variable | Purpose |
-|----------|---------|
-| `SNOWFLAKE_ACCOUNT` | Snowflake account identifier (e.g. `xy12345.eu-west-1`) |
-| `SNOWFLAKE_DATABASE` | Target database (`ANALYTICS`) |
-| `SNOWFLAKE_WAREHOUSE` | Compute warehouse (`COMPUTE_WH`) |
-| `SLACK_WEBHOOK_URL` | Incoming webhook for alerts |
-| `DBT_PROFILES_DIR` | Path to dbt profiles.yml |
-| `AIRFLOW_UID` | Host user UID for volume permissions (run `id -u`) |
-
----
-
-## Data Quality Checks
-
-The `SnowflakeDataQualityOperator` runs checks before any transformation:
-
-| Check Type | What it validates |
-|------------|------------------|
-| `row_count` | Minimum rows loaded for the partition |
-| `null_check` | No nulls in required columns |
-| `freshness_check` | max(date) = expected date |
-| `range_check` | Numeric columns within expected bounds |
-
-A failed check raises `AirflowException`, blocking downstream tasks and triggering the failure alert.
-
----
-
-## Contributing
-
-1. Branch from `main`
-2. Run `pytest tests/` before opening a PR
-3. DAG changes must pass the DAG integrity tests (no import errors, no cycles)
-4. SQL changes go in `src/transformations/` or `plugins/` — not embedded in DAG files
+## Stack
+Apache Airflow 2.8 · Snowflake · dbt · Python · Docker · Slack API
