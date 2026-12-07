@@ -14,10 +14,8 @@ Usage::
     df = hook.get_dataframe("SELECT * FROM analytics.marts.ggr_daily WHERE ggr_date = '2025-01-01'")
 """
 
-from __future__ import annotations
 
 import logging
-from typing import Any
 
 import pandas as pd
 from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
@@ -46,7 +44,7 @@ except ImportError:
     pass
 
 
-def _is_transient(exc: BaseException) -> bool:
+def _is_transient(exc: BaseException):
     """Returns True for errors that are worth retrying."""
     transient_messages = (
         "connection timed out",
@@ -82,7 +80,7 @@ class SnowflakeExtendedHook(SnowflakeHook):
         retry_wait_min: int = 2,
         retry_wait_max: int = 30,
         **kwargs: Any,
-    ) -> None:
+    ):
         super().__init__(snowflake_conn_id=snowflake_conn_id, **kwargs)
         self.max_retries = max_retries
         self.retry_wait_min = retry_wait_min
@@ -92,7 +90,7 @@ class SnowflakeExtendedHook(SnowflakeHook):
         self,
         sql: str,
         parameters: dict | None = None,
-    ) -> pd.DataFrame:
+    ):
         """
         Executes SQL and returns the result as a pandas DataFrame.
 
@@ -121,7 +119,7 @@ class SnowflakeExtendedHook(SnowflakeHook):
             ),
             reraise=True,
         )
-        def _execute() -> pd.DataFrame:
+        def _execute():
             conn = self.get_conn()
             try:
                 cursor = conn.cursor()
@@ -145,17 +143,17 @@ class SnowflakeExtendedHook(SnowflakeHook):
         self,
         sql_list: list[str],
         stop_on_error: bool = True,
-    ) -> list[dict[str, Any]]:
+    ):
         """
         Executes a list of SQL statements in a single connection.
 
         Useful for running multiple DDL/DML statements that should share a session
         (e.g., SET session variables, then run queries).
 
-        :param sql_list: List of SQL strings to execute in order
+        :param sql_list: list of SQL strings to execute in order
         :param stop_on_error: If True (default), rolls back and raises on the first error.
                               If False, continues and returns a report of all errors.
-        :returns: List of result dicts with keys: sql_index, sql_preview, status, error
+        :returns: list of result dicts with keys: sql_index, sql_preview, status, error
         """
         if not sql_list:
             log.warning("execute_many called with empty sql_list — nothing to do")
@@ -226,7 +224,7 @@ class SnowflakeExtendedHook(SnowflakeHook):
         )
         return results
 
-    def test_connection(self) -> tuple[bool, str]:
+    def test_connection(self):
         """
         Tests the Snowflake connection by running SELECT CURRENT_VERSION().
         Returns (True, version_string) on success, (False, error_message) on failure.

@@ -25,10 +25,8 @@ Usage example in a DAG::
     )
 """
 
-from __future__ import annotations
 
 import logging
-from typing import Any, Sequence
 
 from airflow.exceptions import AirflowException
 from airflow.models import BaseOperator
@@ -43,7 +41,7 @@ class SnowflakeDataQualityOperator(BaseOperator):
 
     :param snowflake_conn_id: Airflow connection ID for Snowflake
     :param table: Fully-qualified table name (DATABASE.SCHEMA.TABLE)
-    :param checks: List of check definitions (see module docstring for structure)
+    :param checks: list of check definitions (see module docstring for structure)
     :param fail_on_first: If True, stops at the first failed check.
                           If False, runs all checks and reports all failures.
     """
@@ -59,14 +57,14 @@ class SnowflakeDataQualityOperator(BaseOperator):
         checks: list[dict[str, Any]],
         fail_on_first: bool = False,
         **kwargs: Any,
-    ) -> None:
+    ):
         super().__init__(**kwargs)
         self.snowflake_conn_id = snowflake_conn_id
         self.table = table
         self.checks = checks
         self.fail_on_first = fail_on_first
 
-    def execute(self, context: dict) -> dict:
+    def execute(self, context: dict):
         """
         Runs all configured checks. Raises AirflowException if any fail.
         Returns a summary dict (pushed to XCom automatically).
@@ -128,11 +126,9 @@ class SnowflakeDataQualityOperator(BaseOperator):
         log.info("All %d data quality checks passed for %s", passed, self.table)
         return summary
 
-    # ------------------------------------------------------------------
     # Check implementations
-    # ------------------------------------------------------------------
 
-    def _check_row_count(self, hook: SnowflakeHook, check: dict) -> dict:
+    def _check_row_count(self, hook: SnowflakeHook, check: dict):
         """
         Asserts COUNT(*) >= min_count, optionally filtered by a WHERE clause.
 
@@ -157,7 +153,7 @@ class SnowflakeDataQualityOperator(BaseOperator):
             ),
         }
 
-    def _check_nulls(self, hook: SnowflakeHook, check: dict) -> dict:
+    def _check_nulls(self, hook: SnowflakeHook, check: dict):
         """
         Asserts that the specified columns contain no NULL values.
 
@@ -185,7 +181,7 @@ class SnowflakeDataQualityOperator(BaseOperator):
             ),
         }
 
-    def _check_freshness(self, hook: SnowflakeHook, check: dict) -> dict:
+    def _check_freshness(self, hook: SnowflakeHook, check: dict):
         """
         Asserts that max(date_column) equals the expected date.
 
@@ -207,7 +203,7 @@ class SnowflakeDataQualityOperator(BaseOperator):
             "message": f"max({date_col})={latest}, expected={expected}",
         }
 
-    def _check_range(self, hook: SnowflakeHook, check: dict) -> dict:
+    def _check_range(self, hook: SnowflakeHook, check: dict):
         """
         Asserts all values in a column fall within [min_value, max_value].
 

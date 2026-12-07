@@ -8,7 +8,6 @@ Idempotency: All writes use partition-keyed MERGE/INSERT OVERWRITE — safe to r
 Backfill:    airflow dags backfill --start-date 2025-01-01 --end-date 2025-01-31 player_analytics_pipeline
 """
 
-from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
@@ -54,10 +53,8 @@ DEFAULT_ARGS = {
 )
 def player_analytics_pipeline():
 
-    # ------------------------------------------------------------------
     # Task 1: Assert source data freshness before doing any work
     # Fails fast if the upstream raw layer hasn't landed yet.
-    # ------------------------------------------------------------------
     check_source_data_freshness = SnowflakeOperator(
         task_id="check_source_data_freshness",
         snowflake_conn_id=SNOWFLAKE_CONN_ID,
@@ -85,10 +82,8 @@ def player_analytics_pipeline():
         autocommit=True,
     )
 
-    # ------------------------------------------------------------------
     # Task 2: Extract yesterday's transactions into staging
     # Uses INSERT OVERWRITE on the partition to stay idempotent.
-    # ------------------------------------------------------------------
     extract_player_transactions = SnowflakeOperator(
         task_id="extract_player_transactions",
         snowflake_conn_id=SNOWFLAKE_CONN_ID,
@@ -131,10 +126,8 @@ def player_analytics_pipeline():
         autocommit=True,
     )
 
-    # ------------------------------------------------------------------
     # Task 3: dbt staging models
     # Cleans and standardises the raw data.
-    # ------------------------------------------------------------------
     run_dbt_staging = BashOperator(
         task_id="run_dbt_staging",
         bash_command=(
@@ -150,10 +143,8 @@ def player_analytics_pipeline():
         },
     )
 
-    # ------------------------------------------------------------------
     # Task 4: dbt mart models
     # Builds the final reporting layer.
-    # ------------------------------------------------------------------
     run_dbt_marts = BashOperator(
         task_id="run_dbt_marts",
         bash_command=(
@@ -169,10 +160,8 @@ def player_analytics_pipeline():
         },
     )
 
-    # ------------------------------------------------------------------
     # Task 5: dbt tests
     # Runs all dbt schema + data tests. Fails the DAG if any test fails.
-    # ------------------------------------------------------------------
     run_dbt_tests = BashOperator(
         task_id="run_dbt_tests",
         bash_command=(
@@ -187,11 +176,9 @@ def player_analytics_pipeline():
         },
     )
 
-    # ------------------------------------------------------------------
     # Task 6: Calculate daily GGR and persist to analytics layer
-    # ------------------------------------------------------------------
     @task(task_id="calculate_daily_ggr")
-    def run_calculate_daily_ggr(ds: str | None = None, **context) -> dict:
+    def run_calculate_daily_ggr(ds: str | None = None, **context):
         """
         Calls the GGR calculator for the execution date.
         Returns a summary dict pushed to XCom for the success alert.
@@ -214,11 +201,9 @@ def player_analytics_pipeline():
 
     ggr_result = run_calculate_daily_ggr()
 
-    # ------------------------------------------------------------------
     # Task 7: Send success summary to Slack
-    # ------------------------------------------------------------------
     @task(task_id="send_success_summary")
-    def send_pipeline_success_summary(ggr_metrics: dict, ds: str | None = None, **context) -> None:
+    def send_pipeline_success_summary(ggr_metrics: dict, ds: str | None = None, **context):
         """Posts a daily summary to Slack with key GGR metrics."""
         success_summary(
             dag_id="player_analytics_pipeline",
@@ -232,9 +217,7 @@ def player_analytics_pipeline():
 
     summary = send_pipeline_success_summary(ggr_result)
 
-    # ------------------------------------------------------------------
     # Task dependency graph
-    # ------------------------------------------------------------------
     (
         check_source_data_freshness
         >> extract_player_transactions

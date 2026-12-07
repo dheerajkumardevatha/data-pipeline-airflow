@@ -8,7 +8,6 @@ Significance threshold: p < 0.05 (two-tailed z-test on conversion rates)
 Minimum sample guard:   500 exposures per variant before testing
 """
 
-from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
@@ -35,7 +34,7 @@ DEFAULT_ARGS = {
 }
 
 
-def _run_ab_significance_test(exposures: list[dict]) -> list[dict]:
+def _run_ab_significance_test(exposures: list[dict]):
     """
     Run a two-proportion z-test for each test/variant pair in the exposure data.
 
@@ -142,9 +141,7 @@ def _run_ab_significance_test(exposures: list[dict]) -> list[dict]:
 )
 def ab_test_results_pipeline():
 
-    # ------------------------------------------------------------------
     # Task 1: Upsert latest exposure + conversion counts into staging
-    # ------------------------------------------------------------------
     extract_test_exposures = SnowflakeOperator(
         task_id="extract_test_exposures",
         snowflake_conn_id=SNOWFLAKE_CONN_ID,
@@ -187,11 +184,9 @@ def ab_test_results_pipeline():
         autocommit=True,
     )
 
-    # ------------------------------------------------------------------
     # Task 2: Pull current exposure data for significance calculation
-    # ------------------------------------------------------------------
     @task(task_id="calculate_significance")
-    def calculate_significance(**context) -> list[dict]:
+    def calculate_significance(**context):
         """
         Fetches current exposure/conversion counts and runs the z-test.
         Returns significance results pushed to XCom.
@@ -236,11 +231,9 @@ def ab_test_results_pipeline():
 
     significance_results = calculate_significance()
 
-    # ------------------------------------------------------------------
     # Task 3: Write significance results back to Snowflake
-    # ------------------------------------------------------------------
     @task(task_id="update_results_table")
-    def update_results_table(results: list[dict], **context) -> int:
+    def update_results_table(results: list[dict], **context):
         """
         MERGEs significance results into analytics.ab_test_results.
         Returns the number of rows written.
@@ -319,11 +312,9 @@ def ab_test_results_pipeline():
 
     rows_written = update_results_table(significance_results)
 
-    # ------------------------------------------------------------------
     # Task 4: Alert if any test has just reached significance
-    # ------------------------------------------------------------------
     @task(task_id="alert_if_significant")
-    def alert_if_significant(results: list[dict], **context) -> None:
+    def alert_if_significant(results: list[dict], **context):
         """
         Sends a Slack alert for any test that has reached statistical significance.
         Only fires once per test (checks if this is the first run with is_significant=True).
@@ -358,9 +349,7 @@ def ab_test_results_pipeline():
 
     alert = alert_if_significant(significance_results)
 
-    # ------------------------------------------------------------------
     # Task dependency graph
-    # ------------------------------------------------------------------
     extract_test_exposures >> significance_results
     significance_results >> [rows_written, alert]
 

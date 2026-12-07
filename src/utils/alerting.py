@@ -15,18 +15,16 @@ Configuration:
   Fallback: SLACK_WEBHOOK_URL environment variable.
 """
 
-from __future__ import annotations
 
 import json
 import logging
 import os
 from datetime import datetime
-from typing import Any
 
 log = logging.getLogger(__name__)
 
 
-def _get_webhook_url() -> str | None:
+def _get_webhook_url():
     """
     Resolves the Slack webhook URL from:
     1. Airflow connection ``slack_default`` (preferred — secrets managed by Airflow)
@@ -47,7 +45,7 @@ def _get_webhook_url() -> str | None:
     return os.getenv("SLACK_WEBHOOK_URL")
 
 
-def _post_to_slack(payload: dict) -> bool:
+def _post_to_slack(payload: dict):
     """
     POSTs a JSON payload to the Slack webhook.
 
@@ -80,11 +78,9 @@ def _post_to_slack(payload: dict) -> bool:
         return False
 
 
-# ---------------------------------------------------------------------------
 # Public API
-# ---------------------------------------------------------------------------
 
-def dag_failure_alert(context: dict) -> None:
+def dag_failure_alert(context: dict):
     """
     Formats and sends a failure notification for a failed Airflow task.
 
@@ -152,13 +148,13 @@ def dag_failure_alert(context: dict) -> None:
     _post_to_slack(payload)
 
 
-def data_quality_alert(check_name: str, details: dict[str, Any]) -> None:
+def data_quality_alert(check_name: str, details: dict[str, Any]):
     """
     Sends a targeted data quality failure notification.
 
     Args:
         check_name: Human-readable name of the failed check (e.g. "Row Count: PLAYER_TRANSACTIONS").
-        details: Dict of additional context to include in the message.
+        details: dict of additional context to include in the message.
                  Values should be JSON-serialisable.
     """
     timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -201,13 +197,13 @@ def data_quality_alert(check_name: str, details: dict[str, Any]) -> None:
     _post_to_slack(payload)
 
 
-def success_summary(dag_id: str, metrics: dict[str, Any]) -> None:
+def success_summary(dag_id: str, metrics: dict[str, Any]):
     """
     Sends a daily pipeline success summary with key metrics.
 
     Args:
         dag_id: The DAG that completed successfully.
-        metrics: Dict of metric name → value to include in the summary.
+        metrics: dict of metric name → value to include in the summary.
                  Use human-readable keys (spaces OK).
     """
     timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")

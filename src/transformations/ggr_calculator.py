@@ -12,10 +12,8 @@ the same execution_date is always idempotent.
 Called by the player_analytics_pipeline DAG via PythonOperator (TaskFlow API).
 """
 
-from __future__ import annotations
 
 import logging
-from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +21,7 @@ log = logging.getLogger(__name__)
 def calculate_daily_ggr(
     execution_date: str,
     snowflake_conn_id: str = "snowflake_default",
-) -> dict[str, Any]:
+):
     """
     Calculate GGR for ``execution_date`` and insert into ``analytics.ggr_daily``.
 
@@ -172,7 +170,7 @@ def get_ggr_trend(
     start_date: str,
     end_date: str,
     brand_cd: str | None = None,
-) -> list[dict[str, Any]]:
+):
     """
     Utility function: returns daily GGR trend data for a date range.
 
@@ -185,7 +183,7 @@ def get_ggr_trend(
         brand_cd: Optional brand filter.
 
     Returns:
-        List of dicts with ggr_date, total_stake_eur, total_win_eur, total_ggr_eur, hold_pct.
+        list of dicts with ggr_date, total_stake_eur, total_win_eur, total_ggr_eur, hold_pct.
     """
     from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
 
